@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cờ Vua Online - PeerJS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    background: radial-gradient(ellipse at top, #2b3a55 0%, #16213e 55%, #0f1220 100%);
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    color: #e8e8e8; padding: 16px;
+  }
+  .app { display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+
+  /* ===== BÀN CỜ ===== */
+  .board-wrap {
+    padding: 14px; border-radius: 14px;
+    background: linear-gradient(145deg, #3d2b1f, #241811);
+    box-shadow: 0 20px 60px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .board {
+    display: grid;
+    /* Dùng minmax(0, 1fr) để chống phình/méo ô khi chứa quân cờ */
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-rows: repeat(8, minmax(0, 1fr));
+    width: min(88vmin, 600px);
+    height: min(88vmin, 600px);
+    aspect-ratio: 1 / 1;
+    border-radius: 6px; overflow: hidden; user-select: none;
+  }
+  .sq {
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    width: 100%; height: 100%;
+    min-width: 0; min-height: 0; /* Khóa kích thước tuyệt đối */
+    overflow: hidden;
+  }
+  .sq.light { background: #f0d9b5; }
+  .sq.dark  { background: #b58863; }
+  .sq .coord {
+    position: absolute; font-size: clamp(8px, 1.4vmin, 12px); font-weight: 700; opacity: .75; pointer-events: none;
+  }
+  .sq .file { right: 4px; bottom: 2px; }
+  .sq .rank { left: 4px; top: 2px; }
+  .sq.light .coord { color: #b58863; }
+  .sq.dark .coord  { color: #f0d9b5; }
+
+  .piece {
+    font-size: clamp(22px, 6.5vmin, 50px);
+    line-height: 1;
+    transition: transform .12s ease;
+    will-change: transform;
+    pointer-events: none;
+  }
+  .sq:hover .piece { transform: scale(1.08); }
+  .piece.w { color: #fdfdfd; text-shadow: 0 2px 3px rgba(0,0,0,.55), 0 0 2px #000; }
+  .piece.b { color: #1a1a1a; text-shadow: 0 2px 3px rgba(0,0,0,.4), 0 0 2px rgba(255,255,255,.25); }
+
+  .sq.sel { box-shadow: inset 0 0 0 4px #f7d51d; }
+  .sq.last { box-shadow: inset 0 0 0 100vmax rgba(155, 199, 0, .35); }
+  .sq.check { box-shadow: inset 0 0 0 100vmax rgba(255, 40, 40, .45); }
+  .sq .dot {
+    position: absolute; width: 26%; height: 26%; border-radius: 50%;
+    background: rgba(20, 85, 30, .45); pointer-events: none;
+    animation: pop .15s ease;
+  }
+  .sq .ring {
+    position: absolute; inset: 4%; border-radius: 50%;
+    border: 5px solid rgba(180, 30, 30, .55); pointer-events: none;
+    animation: pop .15s ease;
+  }
+  @keyframes pop { from { transform: scale(.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+  /* ===== PANEL ===== */
+  .panel { width: 300px; display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 12px; padding: 16px; backdrop-filter: blur(6px);
+  }
+  .card h2 { font-size: 15px; margin-bottom: 10px; color: #f7d51d; letter-spacing: .5px; }
+  .status { font-size: 16px; font-weight: 600; min-height: 24px; }
+  .sub { font-size: 13px; color: #aab; margin-top: 6px; word-break: break-all; }
+  button {
+    width: 100%; padding: 10px; margin-top: 8px; border: none; border-radius: 8px;
+    background: linear-gradient(135deg, #f7d51d, #e8b40c); color: #222;
+    font-weight: 700; font-size: 14px; cursor: pointer; transition: transform .1s, filter .15s;
+  }
+  button:hover { filter: brightness(1.1); transform: translateY(-1px); }
+  button.ghost { background: rgba(255,255,255,.12); color: #eee; }
+  input {
+    width: 100%; padding: 10px; margin-top: 8px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.3); color: #fff; font-size: 14px;
+  }
+  .moves { max-height: 200px; overflow-y: auto; font-size: 13px; line-height: 1.9; color: #ccd; }
+  .moves span { display: inline-block; width: 50%; }
+
+  /* ===== MODAL PHONG CẤP ===== */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex;
+    align-items: center; justify-content: center; z-index: 999;
+  }
+  .promo { background: #2b3a55; border-radius: 12px; padding: 20px; text-align: center; }
+  .promo button { width: 70px; height: 70px; font-size: 42px; margin: 6px; display: inline-block; background: #f0d9b5; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="board-wrap"><div class="board" id="board"></div></div>
+
+  <div class="panel">
+    <div class="card">
+      <h2>♟ TRẠNG THÁI</h2>
+      <div class="status" id="status">Chọn chế độ chơi</div>
+      <div class="sub" id="subStatus"></div>
+    </div>
+
+    <div class="card" id="menu">
+      <h2>🎮 CHẾ ĐỘ CHƠI</h2>
+      <button onclick="startLocal()">👥 2 người cùng máy</button>
+      <button onclick="hostGame()">🌐 Tạo phòng online</button>
+      <input id="roomInput" placeholder="Nhập mã phòng...">
+      <button class="ghost" onclick="joinGame()">🔗 Tham gia phòng</button>
+    </div>
+
+    <div class="card">
+      <h2>📜 LỊCH SỬ NƯỚC ĐI</h2>
+      <div class="moves" id="moves"></div>
+      <button class="ghost" onclick="requestRestart()">🔄 Ván mới</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="promoOverlay">
+  <div class="promo">
+    <h2 style="margin-bottom:8px">Phong cấp thành:</h2>
+    <div id="promoBtns"></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+/* ================= DỮ LIỆU ================= */
+const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
+const FILES = 'abcdefgh';
+const KN = [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]];
+const RD = [[1,0],[-1,0],[0,1],[0,-1]], BD = [[1,1],[1,-1],[-1,1],[-1,-1]];
+
+let board, turn, castle, ep, lastMove, selected, legal, gameOver, moveNum;
+let mode = null;          // 'local' | 'host' | 'guest'
+let myColor = null;       // 'w' | 'b' | null
+let peer = null, conn = null;
+let pendingPromo = null;
+
+/* ================= KHỞI TẠO ================= */
+function newGame() {
+  board = Array.from({length:8}, () => Array(8).fill(null));
+  const back = ['r','n','b','q','k','b','n','r'];
+  for (let c = 0; c < 8; c++) {
+    board[0][c] = { type: back[c], color: 'b' };
+    board[1][c] = { type: 'p', color: 'b' };
+    board[6][c] = { type: 'p', color: 'w' };
+    board[7][c] = { type: back[c], color: 'w' };
+  }
+  turn = 'w'; ep = null; lastMove = null; selected = null; legal = [];
+  gameOver = false; moveNum = 1;
+  castle = { w: {k:true, q:true}, b: {k:true, q:true} };
+  document.getElementById('moves').innerHTML = '';
+  document.getElementById('promoOverlay').classList.add('hidden'); // Tự ẩn bảng phong cấp khi reset
+  render(); updateStatus();
+}
+
+/* ================= SINH NƯỚC ĐI ================= */
+const inside = (r,c) => r>=0 && r<8 && c>=0 && c<8;
+
+function pseudo(bd, r, c, epT) {
+  const p = bd[r][c]; if (!p) return [];
+  const ms = [], col = p.color;
+  const add = (tr, tc, flag) => ms.push({ fr:r, fc:c, tr, tc, flag });
+  const slide = dirs => {
+    for (const [dr,dc] of dirs) {
+      let rr = r+dr, cc = c+dc;
+      while (inside(rr,cc)) {
+        if (!bd[rr][cc]) add(rr,cc);
+        else { if (bd[rr][cc].color !== col) add(rr,cc); break; }
+        rr += dr; cc += dc;
+      }
+    }
+  };
+  if (p.type === 'p') {
+    const d = col==='w' ? -1 : 1, start = col==='w' ? 6 : 1;
+    if (inside(r+d,c) && !bd[r+d][c]) {
+      add(r+d, c);
+      if (r === start && !bd[r+2*d][c]) add(r+2*d, c, 'dbl');
+    }
+    for (const dc of [-1,1]) {
+      const rr = r+d, cc = c+dc;
+      if (!inside(rr,cc)) continue;
+      const t = bd[rr][cc];
+      if (t && t.color !== col) add(rr,cc);
+      else if (!t && epT && epT.r===rr && epT.c===cc) add(rr,cc,'ep');
+    }
+  } else if (p.type === 'n') {
+    for (const [dr,dc] of KN) {
+      const rr=r+dr, cc=c+dc;
+      if (inside(rr,cc) && (!bd[rr][cc] || bd[rr][cc].color !== col)) add(rr,cc);
+    }
+  } else if (p.type === 'k') {
+    for (const [dr,dc] of [...RD, ...BD]) {
+      const rr=r+dr, cc=c+dc;
+      if (inside(rr,cc) && (!bd[rr][cc] || bd[rr][cc].color !== col)) add(rr,cc);
+    }
+  } else if (p.type === 'r') slide(RD);
+  else if (p.type === 'b') slide(BD);
+  else if (p.type === 'q') slide([...RD, ...BD]);
+  return ms;
+}
+
+function isAttacked(bd, r, c, by) {
+  for (const [dr,dc] of KN) {
+    const rr=r+dr, cc=c+dc;
+    if (inside(rr,cc) && bd[rr][cc]?.type==='n' && bd[rr][cc].color===by) return true;
+  }
+  for (const [dr,dc] of [...RD,...BD]) {
+    const rr=r+dr, cc=c+dc;
+    if (inside(rr,cc) && bd[rr][cc]?.type==='k' && bd[rr][cc].color===by) return true;
+  }
+  const pr = by==='w' ? r+1 : r-1;
+  for (const dc of [-1,1])
+    if (inside(pr,c+dc) && bd[pr][c+dc]?.type==='p' && bd[pr][c+dc].color===by) return true;
+  const scan = (dirs, types) => {
+    for (const [dr,dc] of dirs) {
+      let rr=r+dr, cc=c+dc;
+      while (inside(rr,cc)) {
+        const t = bd[rr][cc];
+        if (t) { if (t.color===by && types.includes(t.type)) return true; break; }
+        rr+=dr; cc+=dc;
+      }
+    }
+    return false;
+  };
+  return scan(RD, ['r','q']) || scan(BD, ['b','q']);
+}
+
+function findKing(bd, col) {
+  for (let r=0;r<8;r++) for (let c=0;c<8;c++)
+    if (bd[r][c]?.type==='k' && bd[r][c].color===col) return [r,c];
+  return [0,0];
+}
+
+const clone = bd => bd.map(row => row.map(p => p && {...p}));
+
+function applyMove(bd, m, promo) {
+  const p = bd[m.fr][m.fc];
+  bd[m.tr][m.tc] = p; bd[m.fr][m.fc] = null;
+  if (m.flag === 'ep') bd[m.fr][m.tc] = null;
+  if (m.flag === 'ck') { bd[m.fr][5] = bd[m.fr][7]; bd[m.fr][7] = null; }
+  if (m.flag === 'cq') { bd[m.fr][3] = bd[m.fr][0]; bd[m.fr][0] = null; }
+  if (p.type==='p' && (m.tr===0 || m.tr===7)) p.type = promo || 'q';
+}
+
+function legalMoves(r, c) {
+  const p = board[r][c]; if (!p) return [];
+  const ms = pseudo(board, r, c, ep);
+  if (p.type === 'k') {
+    const opp = p.color==='w' ? 'b' : 'w';
+    const R = p.color==='w' ? 7 : 0;
+    if (!isAttacked(board, R, 4, opp) && r===R && c===4) {
+      const rt = castle[p.color];
+      if (rt.k && !board[R][5] && !board[R][6] && board[R][7]?.type==='r'
+          && !isAttacked(board,R,5,opp) && !isAttacked(board,R,6,opp))
+        ms.push({fr:R,fc:4,tr:R,tc:6,flag:'ck'});
+      if (rt.q && !board[R][1] && !board[R][2] && !board[R][3] && board[R][0]?.type==='r'
+          && !isAttacked(board,R,3,opp) && !isAttacked(board,R,2,opp))
+        ms.push({fr:R,fc:4,tr:R,tc:2,flag:'cq'});
+    }
+  }
+  const opp = p.color==='w' ? 'b' : 'w';
+  return ms.filter(m => {
+    const b2 = clone(board);
+    applyMove(b2, m);
+    const [kr,kc] = findKing(b2, p.color);
+    return !isAttacked(b2, kr, kc, opp);
+  });
+}
+
+function hasAnyMove(col) {
+  for (let r=0;r<8;r++) for (let c=0;c<8;c++)
+    if (board[r][c]?.color===col && legalMoves(r,c).length) return true;
+  return false;
+}
+
+/* ================= THỰC HIỆN NƯỚC ĐI ================= */
+function makeMove(m, promo) {
+  const p = board[m.fr][m.fc];
+  const captured = board[m.tr][m.tc] || m.flag==='ep';
+  if (p.type==='k') { castle[p.color].k = castle[p.color].q = false; }
+  if (p.type==='r') {
+    if (m.fc===0 && m.fr===(p.color==='w'?7:0)) castle[p.color].q = false;
+    if (m.fc===7 && m.fr===(p.color==='w'?7:0)) castle[p.color].k = false;
+  }
+  for (const col of ['w','b']) {
+    const R = col==='w' ? 7 : 0;
+    if (m.tr===R && m.tc===0) castle[col].q = false;
+    if (m.tr===R && m.tc===7) castle[col].k = false;
+  }
+  applyMove(board, m, promo);
+  ep = m.flag==='dbl' ? { r:(m.fr+m.tr)/2, c:m.fc } : null;
+  lastMove = m;
+  logMove(p, m, promo);
+  turn = turn==='w' ? 'b' : 'w';
+  selected = null; legal = [];
+  playSound(captured ? 220 : 440);
+  const [kr,kc] = findKing(board, turn);
+  const inCheck = isAttacked(board, kr, kc, turn==='w'?'b':'w');
+  if (!hasAnyMove(turn)) {
+    gameOver = true;
+    if (inCheck) setStatus(`🏆 CHIẾU HẾT! ${turn==='w'?'Đen':'Trắng'} thắng!`);
+    else setStatus('🤝 Hòa cờ (hết nước đi)!');
+  } else {
+    updateStatus(inCheck);
+  }
+  render();
+}
+
+function logMove(p, m, promo) {
+  const txt = `${GLYPH[p.type]} ${FILES[m.fc]}${8-m.fr}–${FILES[m.tc]}${8-m.tr}${promo ? '='+GLYPH[promo] : ''}`;
+  const el = document.getElementById('moves');
+  if (p.color==='w') el.innerHTML += `<span>${moveNum}. ${txt}</span>`;
+  else { el.innerHTML += `<span>${txt}</span>`; moveNum++; }
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ================= GIAO DIỆN ================= */
+const boardEl = document.getElementById('board');
+
+function render() {
+  const flip = myColor === 'b';
+  boardEl.innerHTML = '';
+  const [kr,kc] = findKing(board, turn);
+  const checked = kr!==undefined && isAttacked(board, kr, kc, turn==='w'?'b':'w');
+  for (let i = 0; i < 64; i++) {
+    const dr = Math.floor(i/8), dc = i%8;
+    const r = flip ? 7-dr : dr, c = flip ? 7-dc : dc;
+    const sq = document.createElement('div');
+    sq.className = `sq ${(r+c)%2 ? 'dark' : 'light'}`;
+    if (selected && selected.r===r && selected.c===c) sq.classList.add('sel');
+    if (lastMove && ((lastMove.fr===r&&lastMove.fc===c)||(lastMove.tr===r&&lastMove.tc===c))) sq.classList.add('last');
+    if (checked && r===kr && c===kc) sq.classList.add('check');
+    const p = board[r][c];
+    if (p) sq.innerHTML = `<div class="piece ${p.color}">${GLYPH[p.type]}</div>`;
+    const mv = legal.find(m => m.tr===r && m.tc===c);
+    if (mv) sq.innerHTML += p ? '<div class="ring"></div>' : '<div class="dot"></div>';
+    if (dc === (flip?0:7)) sq.innerHTML += `<span class="coord rank" style="left:auto;right:4px">${8-r}</span>`;
+    if (dr === 7) sq.innerHTML += `<span class="coord file">${FILES[c]}</span>`;
+    sq.onclick = () => onClick(r, c);
+    boardEl.appendChild(sq);
+  }
+}
+
+function onClick(r, c) {
+  if (gameOver) return;
+  // Tự động kích hoạt chơi cùng máy nếu người dùng click thẳng vào bàn cờ mà chưa chọn chế độ
+  if (!mode) {
+    startLocal();
+  }
+  if (myColor && turn !== myColor) return;
+  const mv = legal.find(m => m.tr===r && m.tc===c);
+  if (mv) {
+    const p = board[mv.fr][mv.fc];
+    if (p.type==='p' && (mv.tr===0 || mv.tr===7)) { showPromo(mv); return; }
+    commitMove(mv, null);
+    return;
+  }
+  const p = board[r][c];
+  if (p && p.color === turn) {
+    selected = { r, c };
+    legal = legalMoves(r, c);
+  } else { selected = null; legal = []; }
+  render();
+}
+
+function commitMove(mv, promo) {
+  if (conn) conn.send({ t:'move', fr:mv.fr, fc:mv.fc, tr:mv.tr, tc:mv.tc, promo });
+  makeMove(mv, promo);
+}
+
+function showPromo(mv) {
+  pendingPromo = mv;
+  const box = document.getElementById('promoBtns');
+  box.innerHTML = '';
+  for (const t of ['q','r','b','n']) {
+    const b = document.createElement('button');
+    b.textContent = GLYPH[t];
+    b.style.color = turn==='w' ? '#fff' : '#111';
+    b.style.background = '#4a5a7a';
+    b.onclick = () => {
+      document.getElementById('promoOverlay').classList.add('hidden');
+      commitMove(pendingPromo, t); pendingPromo = null;
+    };
+    box.appendChild(b);
+  }
+  document.getElementById('promoOverlay').classList.remove('hidden');
+}
+
+function setStatus(s) { document.getElementById('status').textContent = s; }
+function updateStatus(inCheck) {
+  let s = turn==='w' ? '⚪ Lượt Trắng' : '⚫ Lượt Đen';
+  if (myColor) s += (turn===myColor ? ' (bạn)' : ' (đối thủ)');
+  if (inCheck) s += ' — CHIẾU!';
+  setStatus(s);
+}
+
+/* ================= ÂM THANH ================= */
+let actx = null;
+function playSound(freq) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = freq; o.type = 'sine';
+    g.gain.setValueAtTime(.15, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .15);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + .15);
+  } catch (e) {}
+}
+
+/* ================= PEERJS ================= */
+function sub(s) { document.getElementById('subStatus').innerHTML = s; }
+
+function startLocal() {
+  mode = 'local'; myColor = null;
+  document.getElementById('menu').classList.add('hidden');
+  sub('Chế độ 2 người cùng máy');
+  updateStatus();
+}
+
+function hostGame() {
+  mode = 'host';
+  setStatus('Đang tạo phòng...');
+  peer = new Peer();
+  peer.on('open', id => {
+    setStatus('Đang chờ đối thủ...');
+    sub(`Mã phòng: <b style="color:#f7d51d">${id}</b><br>
+         <button onclick="navigator.clipboard.writeText('${id}')">📋 Sao chép mã</button>
+         <br>Gửi mã này cho bạn của bạn!`);
+  });
+  peer.on('connection', c => {
+    conn = c; myColor = 'w';
+    setupConn();
+  });
+  peer.on('error', e => setStatus('Lỗi kết nối: ' + e.type));
+}
+
+function joinGame() {
+  const id = document.getElementById('roomInput').value.trim();
+  if (!id) { setStatus('Hãy nhập mã phòng!'); return; }
+  mode = 'guest';
+  setStatus('Đang kết nối...');
+  peer = new Peer();
+  peer.on('open', () => {
+    conn = peer.connect(id, { reliable: true });
+    myColor = 'b';
+    setupConn();
+  });
+  peer.on('error', e => setStatus('Lỗi kết nối: ' + e.type));
+}
+
+function setupConn() {
+  conn.on('open', () => {
+    document.getElementById('menu').classList.add('hidden');
+    sub(`✅ Đã kết nối! Bạn cầm quân <b>${myColor==='w'?'TRẮNG ⚪':'ĐEN ⚫'}</b>`);
+    newGame();
+  });
+  conn.on('data', d => {
+    if (d.t === 'move') {
+      const ms = legalMoves(d.fr, d.fc);
+      const mv = ms.find(m => m.tr===d.tr && m.tc===d.tc);
+      if (mv) makeMove(mv, d.promo);
+    } else if (d.t === 'restart') {
+      newGame();
+      sub('🔄 Đối thủ đã bắt đầu ván mới!');
+    }
+  });
+  conn.on('close', () => { setStatus('❌ Đối thủ đã ngắt kết nối'); gameOver = true; });
+}
+
+function requestRestart() {
+  if (!mode) return;
+  if (conn) conn.send({ t: 'restart' });
+  newGame();
+}
+
+/* ================= START ================= */
+newGame();
+
+</script>
+</body>
+</html>
